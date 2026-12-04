@@ -1,4 +1,5 @@
 name: Build and test
+run-name: "${{ case(github.event.pull_request.draft == true, format('Draft PR #{0} \u00b7 ', github.event.pull_request.number), '') }}${{ github.event.pull_request.title || github.event.head_commit.message || github.ref_name }}"
 'on':
   pull_request:
     types:
@@ -18,6 +19,7 @@ permissions:
   attestations: read
 jobs:
   ci:
+    if: "${{ (github.event.pull_request.draft != true) }}"
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -119,13 +121,13 @@ jobs:
     - name: Remove synthetic test private key
       if: always()
       run: rm -f "$RUNNER_TEMP/ghenv-synthetic-private.der"
-    name: Test
+    name: "${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}Test"
     timeout-minutes: 15
     env:
       MISE_GITHUB_TOKEN: ${{ github.token }}
   build-test:
-    name: Build and test
-    if: ${{ always() }}
+    name: "${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}Build and test"
+    if: "${{ (always()) && (github.event.pull_request.draft != true) }}"
     needs:
     - ci
     runs-on: ubuntu-24.04
