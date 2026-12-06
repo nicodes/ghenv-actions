@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 888e23bdccb9296193c0fa4c42007325a76966a5bcf93198e2c5998bc35baec3 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 0b19194ec14b37c758cc52ac0ac6b0be37b971f02fb7215ece8ae92c97c88868 -->
 
 # ghenv-actions
 
@@ -128,17 +128,12 @@ values. Credentials developers must never read must stay behind a remote API.
 Browser-facing configuration remains public. Use reviewed workflow/action code
 and fresh runners; the action is not a sandbox for other steps in its job.
 
-For contributor verification, prepare the pinned helper source before running native tasks:
+## Contributor checks
 
 ```sh
-git clone https://github.com/nicodes/tools.git .ci-tools
-git -C .ci-tools checkout --detach 71540eb673ebd47162de3b78bb6ffbf77605d2ab
-mise install
-mise run check
+mise run setup
+mise run build
+mise run test
 ```
 
-Declared tests produce source evidence from the current verification session in `.artifacts/verification`.
-
-## Contributor task interface
-
-Contributor tool versions and task entry points live in the native Mise configuration. Use `mise run lint` for source checks, `mise run test` for the applicable behavioral tests, and `mise run check` for the complete supported gate. `mise run clean` removes declared generated outputs while preserving source, credentials and retained data. This package has no application development service.
+`mise run setup` installs the locked toolchain. `mise run build` compiles the independent Rust probe. `mise run test` checks the action, the three workflow examples, and the synthetic request and cleanup behavior. Hosted CI also uploads and downloads synthetic ciphertext, verifies the selected values with the independent probe, and checks that the Production fallback is refused. `mise run check` runs setup, build, and the full local test suite. `mise run clean` removes generated outputs.

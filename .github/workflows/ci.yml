@@ -1,0 +1,121 @@
+name: ci
+run-name: "Build and test · ${{ github.event.pull_request.number && format('{0}PR #{1}', github.event.pull_request.draft && 'Draft ' || '', github.event.pull_request.number) || github.ref_name }}"
+'on':
+  pull_request:
+    types:
+    - opened
+    - synchronize
+    - reopened
+    - ready_for_review
+  push:
+    branches:
+    - main
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Expected merged source commit
+        required: false
+        type: string
+  merge_group:
+    types:
+    - checks_requested
+permissions: {}
+jobs:
+  ci:
+    name: ${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}Test
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Check out source
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Verify dispatched source
+      if: github.event_name == 'workflow_dispatch' && inputs.source != ''
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+      run: test "$GITHUB_SHA" = "$EXPECTED_SOURCE"
+    - name: Set up Akros
+      uses: ./.akros
+      with:
+        cache: cargo
+    - name: Prepare pinned dependencies
+      run: mise run setup
+    - name: Build the independent probe
+      run: mise run build
+    - name: Verify source and behavior
+      run: mise run test
+    - name: Generate synthetic test inputs
+      id: probe
+      run: target/debug/ghenv-action-probe prepare
+    - name: Run reusable action
+      id: handoff
+      uses: ./
+      with:
+        preview-bundle: ${{ steps.probe.outputs.bundle }}
+        request-id: ${{ steps.probe.outputs.request-id }}
+        public-key: ${{ steps.probe.outputs.public-key }}
+        secret-names: TOKEN
+        variable-names: URL
+    - uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ steps.handoff.outputs.artifact-id }}
+        path: ${{ runner.temp }}/ghenv-downloaded
+        merge-multiple: true
+      name: Download artifacts
+    - name: Decrypt and verify exact selected values
+      env:
+        TEST_REQUEST_ID: ${{ steps.probe.outputs.request-id }}
+      run: target/debug/ghenv-action-probe verify
+    - name: Reject a Production-marked fallback bundle
+      id: rejected
+      continue-on-error: true
+      uses: ./
+      with:
+        preview-bundle: ${{ steps.probe.outputs.production-bundle }}
+        request-id: ffffffffffffffffffffffffffffffff
+        public-key: ${{ steps.probe.outputs.public-key }}
+        secret-names: TOKEN
+    - name: Verify failure, no rejected artifact, and temporary cleanup
+      env:
+        OUTCOME: ${{ steps.rejected.outcome }}
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        test "$OUTCOME" = failure
+        if compgen -G "$RUNNER_TEMP/ghenv-action.*" > /dev/null; then
+          echo 'Temporary action state survived cleanup' >&2
+          exit 1
+        fi
+        count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name == "ghenv-ffffffffffffffffffffffffffffffff")] | length')"
+        test "$count" = 0
+    - name: Remove synthetic test private key
+      if: always()
+      run: rm -f "$RUNNER_TEMP/ghenv-synthetic-private.der"
+  build-test:
+    name: "${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}Build and test"
+    if: always() && github.event.pull_request.draft != true
+    needs:
+    - ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+    - name: Require every native check and documentation policy
+      env:
+        RESULTS: ${{ toJSON(needs) }}
+      run: |
+        python3 -I -B - <<'PY'
+        import json,os,sys
+        results=json.loads(os.environ["RESULTS"])
+        expected=set(['ci'])
+        if set(results)!=expected or any(v.get("result")!="success" for v in results.values()):
+            sys.exit("Every required native check must succeed")
+        PY
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
