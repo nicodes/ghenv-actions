@@ -1,41 +1,59 @@
 [tools]
-"python" = "3.13.11"
-"rust" = "1.94.0"
-"actionlint" = "1.7.12"
-"shellcheck" = "0.11.0"
+python = "3.13.11"
+rust = { version = "1.94.0", profile = "minimal", components = ["clippy", "rustfmt"] }
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+gh = "2.83.0"
+"github:nicodes/akros" = "0.0.14"
+gitleaks = "8.30.1"
+uv = "0.12.10"
 
 [env]
-"TOOLS_ROOT" = "{{ get_env(name='TOOLS_ROOT', default=config_root ~ '/.ci-tools') }}"
-"PYTHONDONTWRITEBYTECODE" = "1"
+PYTHONDONTWRITEBYTECODE = "1"
 
-[tasks."install"]
-run = ["rustup component add --toolchain 1.94.0 rustfmt clippy", "cargo fetch --locked"]
+[settings]
+task.run_auto_install = false
 
-[tasks."lint"]
-depends = ["install"]
-run = ["bash -n scripts/prepare.sh scripts/cleanup.sh", "cargo fmt --check", "cargo clippy --locked --all-targets -- -D warnings", "actionlint", "shellcheck scripts/prepare.sh scripts/cleanup.sh"]
+[tasks.help]
+description = "List implemented commands"
+run = "printf '%s\\n' 'mise run setup' 'mise run build' 'mise run test' 'mise run check' 'mise run clean'"
 
-[tasks."unit"]
-depends = ["install"]
-run = "python3 \"$TOOLS_ROOT/helpers/verification.py\" test --name unit --artifact .artifacts/build -- mise run _unit"
+[tasks.setup]
+description = "Prepare locked tools and dependencies"
+run = ["mise install --locked", "mise exec -- akros --fetch", "cargo fetch --locked", "uv venv --clear --python \"$(command -v python3)\" .artifacts/venv", "uv pip sync --require-hashes --python .artifacts/venv/bin/python tests/requirements.txt"]
 
-[tasks."test"]
-run = "python3 \"$TOOLS_ROOT/helpers/verification.py\" session --test unit -- mise run _test-stages"
+[tasks.build]
+description = "Build the independent Rust probe"
+run = "cargo build --locked"
 
-[tasks."check"]
-run = "python3 \"$TOOLS_ROOT/helpers/verification.py\" session --test unit -- mise run _check-stages"
+[tasks.test]
+description = "Run the complete local checks"
+depends = ["test:lint", "test:unit", "test:security"]
 
-[tasks."_unit"]
-run = ["cargo build --locked", "python3 -m unittest discover -s tests -p 'test_*.py'"]
-hide = true
+[tasks."test:lint"]
+description = "Check source and workflow configuration"
+run = ["akros check", "bash -n scripts/prepare.sh", "bash -n scripts/cleanup.sh", "cargo fmt --check", "cargo clippy --locked --all-targets -- -D warnings", "actionlint", "shellcheck scripts/prepare.sh scripts/cleanup.sh", ".artifacts/venv/bin/python -I .github/scripts/check-workflow-examples.py"]
 
-[tasks."_test-stages"]
-run = [{"task" = "unit"}]
-hide = true
+[tasks."test:unit"]
+description = "Run the synthetic behavior checks"
+run = "python3 -B -m unittest discover -s tests -p 'test_*.py'"
 
-[tasks."_check-stages"]
-run = [{"task" = "install"}, {"task" = "lint"}, {"task" = "unit"}]
-hide = true
+[tasks."test:security"]
+description = "Scan checked-out source"
+run = "gitleaks dir --redact --no-banner --max-target-megabytes=4 ."
 
-[tasks."clean"]
-run = "python3 \"$TOOLS_ROOT/helpers/clean.py\" --path .artifacts/build --path .artifacts/venv --path target"
+[tasks.install]
+run = "mise run setup"
+
+[tasks.lint]
+run = "mise run test:lint"
+
+[tasks.unit]
+run = ["mise run build", "mise run test:unit"]
+
+[tasks.check]
+run = ["mise run setup", "mise run build", "mise run test"]
+
+[tasks.clean]
+description = "Remove declared generated outputs"
+run = "akros clean .artifacts/build .artifacts/venv target"
